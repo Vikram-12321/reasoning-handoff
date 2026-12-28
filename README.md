@@ -25,7 +25,7 @@ It has the code, the graded results and the analysis. **It does not have the GPQ
 2. **An early handoff seems to help, modestly.** At 10-40%, letting the small model finish beats either
    model answering on the spot, and scores 3 to 5 points above the small model alone. Part of that comes
    from running out of space less often: counting finished answers only, it is about 2 to 4 points, with
-   intervals that include zero. It is still 4 to 6 points below the large model alone.
+   intervals that reach down to about zero. It is still 4 to 6 points below the large model alone.
 3. **Reused notes work as a template; there was no sign they teach the method.** On a near-identical problem
    they raised the small model from 34.2% to 56.4%. On a problem needing the same method in a different
    setup they lowered it from 46.2% to 39.0%.
@@ -156,7 +156,7 @@ GPQA half, this repository has numbers only. It leaves out:
 
 What remains is, for each question and handoff point: whether each try was right, token counts, average
 surprise and entropy, and the small model's answer probabilities **with the correct option listed first**.
-That is enough to reproduce every GPQA number and chart here.
+That is enough to reproduce the GPQA tables and charts here.
 
 The maths half is included whole, with problems, notes and answers, so its grading can be checked end to end.
 
@@ -170,6 +170,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt     # Python 
 .venv/bin/python phase4_handoff/evaluate_handoff.py --questions full   # handoff table, rules, charts
 .venv/bin/python phase4_handoff/evaluate_answers.py                    # answer rule, instant answers
 .venv/bin/python phase4_handoff/evaluate_early_stop.py                 # the early-stopping check
+.venv/bin/python phase4_handoff/evaluate_gain.py                       # gain over the small model alone
 .venv/bin/python phase5_transfer/grade_transfer.py                     # near-twins, graded from raw answers
 .venv/bin/python phase5_transfer/grade_far.py                          # same method, new setup
 ```
