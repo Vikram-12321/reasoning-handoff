@@ -1,0 +1,192 @@
+% The surprise metric and the handoff rule, as implemented in
+%   phase3_uncertainty/score_traces.py   (surprise, entropy)
+%   phase4_handoff/evaluate_handoff.py   (handoff rules, cost)
+% Build: latexmk -pdf handoff_rule.tex
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,booktabs}
+\usepackage[hidelinks]{hyperref}
+
+\DeclareMathOperator*{\argmin}{arg\,min}
+\newcommand{\PS}{P_S}
+\newcommand{\given}{\,|\,}
+
+\title{Surprise and the Handoff Rule}
+\author{Project Alpha}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Setup}
+
+A large model $L$ (Qwen3.5-397B-A17B) answers a question by first writing a thinking
+trace. A small model $S$ (Qwen3.5-9B) may take over part-way through. Let
+\begin{itemize}
+  \item $q$ be the question prompt, with $|q|$ tokens;
+  \item $x_1,\dots,x_T$ be the thinking tokens written by $L$, with
+        $x_{<t} = (x_1,\dots,x_{t-1})$;
+  \item $\PS(\cdot \given q, x_{<t})$ be the small model's next-token distribution over
+        the vocabulary $V$.
+\end{itemize}
+A \emph{handoff at $k$} means that $L$ stops after $x_k$, and $S$ continues from
+$(q, x_1, \dots, x_k)$ and writes the rest of the thinking and the answer.
+
+\section{Surprise}
+
+\paragraph{Per token.} The surprise of token $t$ is its negative log-probability
+(surprisal) under the small model, in nats:
+\begin{equation}
+  s_t = -\ln \PS(x_t \given q, x_{<t}) \;\ge\; 0 .
+\end{equation}
+It is $0$ when $S$ was certain of the token $L$ wrote, and grows as that token becomes
+less expected.
+
+\paragraph{Entropy.} The entropy is how uncertain $S$ is before it sees $x_t$:
+\begin{equation}
+  H_t = -\sum_{v \in V} \PS(v \given q, x_{<t}) \, \ln \PS(v \given q, x_{<t})
+      = \mathbb{E}_{v \sim \PS(\cdot \given q,\, x_{<t})}
+        \bigl[ -\ln \PS(v \given q, x_{<t}) \bigr] .
+\end{equation}
+Entropy is therefore the surprise $S$ expects if the next token were drawn from its own
+distribution. The excess $s_t - H_t$ is large when $S$ was confident but $L$ went another
+way. We have not yet tested this excess as a handoff signal.
+
+\paragraph{Averages.} Single tokens are noisy, so we average. With window $w$
+(default $w = 256$) and $m = \min(w, k)$, for $k \ge 1$:
+\begin{align}
+  R_k &= \frac{1}{m} \sum_{t=k-m+1}^{k} s_t
+      && \text{recent surprise}, \\
+  A_k &= \frac{1}{k} \sum_{t=1}^{k} s_t
+      && \text{surprise so far}, \\
+  \bar{H}_k &= \frac{1}{m} \sum_{t=k-m+1}^{k} H_t
+      && \text{recent entropy}.
+\end{align}
+All three use only tokens up to $k$, so a live system could compute them. Phase~3 also
+reports the look-ahead average
+\begin{equation}
+  F_k = \frac{1}{n} \sum_{t=k+1}^{k+n} s_t , \qquad n = \min(w, T-k), \quad k < T,
+\end{equation}
+which is useful for analysis but needs tokens written after the handoff.
+
+\paragraph{Perplexity.} Phase~3 stores average surprises as perplexities,
+$\mathrm{PPL} = \exp(\text{average surprise})$. The exponential is increasing, so both
+forms rank handoff points identically.
+
+\section{The handoff rule}
+
+Let $k_1 < k_2 < \dots < k_J$ be the checkpoints at which a handoff is allowed. In our
+experiments these are the Phase~2 cuts at $10\%, 20\%, \dots, 90\%$ of the trace.
+
+\paragraph{Surprise rule.} Hand off at the first checkpoint where recent surprise is at
+or below a cutoff $\tau$:
+\begin{equation}
+  k^*(\tau) = \min \bigl\{\, k_j : R_{k_j} \le \tau \,\bigr\} .
+  \label{eq:rule}
+\end{equation}
+If the set is empty there is no handoff, and $L$ finishes the problem.
+
+\paragraph{Surprise-and-tokens rule.} Surprise alone ignores how much reasoning has
+already been provided. The second rule predicts the probability that a handoff succeeds,
+\begin{equation}
+  \hat{p}_k = \sigma\bigl( \beta_0 + \beta^\top \phi_k \bigr), \qquad
+  \phi_k = \bigl( \ln k,\; R_k,\; \bar{H}_k,\; A_k \bigr), \qquad
+  \sigma(z) = \frac{1}{1+e^{-z}},
+\end{equation}
+where each feature is standardised using the training questions, and hands off at
+\begin{equation}
+  k^*(\rho) = \min \bigl\{\, k_j : \hat{p}_{k_j} \ge \rho \,\bigr\} .
+\end{equation}
+For question $i$ and checkpoint $j$, let $y_{ij} \in [0,1]$ be the fraction of Phase~2
+tries that were correct. The coefficients minimise the ridge-penalised cross-entropy
+\begin{equation}
+  -\sum_{i,j} \Bigl[ y_{ij} \ln \hat{p}_{ij} + (1-y_{ij}) \ln (1-\hat{p}_{ij}) \Bigr]
+  + \frac{\lambda}{2} \lVert \beta \rVert_2^2 , \qquad \lambda = 1 ,
+\end{equation}
+with the intercept $\beta_0$ left unpenalised.
+
+\paragraph{Choosing the cutoff.} Let $\theta$ stand for $\tau$ or $\rho$. Write
+$K_i(\theta)$ for the number of tokens $L$ writes on question $i$ (equal to $T_i$ if there
+is no handoff) and $a_i(\theta)$ for the resulting accuracy. If $L$ finishes, $a_i$ is $1$
+or $0$ according to whether $L$ answered question $i$ correctly. Given a target accuracy $\alpha$ and $N$ training questions,
+\begin{equation}
+  \theta^* = \argmin_{\theta} \sum_{i=1}^{N} K_i(\theta)
+  \quad \text{subject to} \quad
+  \frac{1}{N} \sum_{i=1}^{N} a_i(\theta) \ge \alpha .
+\end{equation}
+If no cutoff reaches $\alpha$ on the training questions, we use the one with the highest
+accuracy. We evaluate by leaving one question
+out: $\beta$ and $\theta^*$ are fitted on the others and applied to the held-out question.
+
+\section{Answer surprise}
+
+Next-word surprise reacts to wording as well as substance. A second rule looks only at the answer.
+At checkpoint $t$ we interrupt $S$, close its thinking, and read its probabilities $p_t(a)$ for
+$a \in \{\mathrm{A},\mathrm{B},\mathrm{C},\mathrm{D}\}$, normalised to sum to one. Let $p_{t'}$ be the same at the last regular
+checkpoint at least $500$ tokens earlier. The \emph{answer surprise}
+$D_{\mathrm{KL}}(p_t \,\|\, p_{t'})$ measures how far the latest reasoning moved the answer (a form
+of Bayesian surprise). A small value may mean that $S$ has the answer or that it is stuck, so we add
+its uncertainty $H(p_t)$. The two combine into one cross-entropy with no weights to fit:
+\begin{equation}
+  C_t = H(p_t) + D_{\mathrm{KL}}(p_t \,\|\, p_{t'}) = -\sum_a p_t(a) \ln p_{t'}(a) .
+\end{equation}
+The rule hands off at the first checkpoint with $C_t \le \theta$: when $S$ is confident and its
+answer has settled. On all 198 questions its average gain over a fixed token cutoff was $+0.8$ points
+(95\% interval $-1.3$ to $+3.1$), below the $+2$ points we had set in advance as a pass.
+
+\section{What a handoff saves}
+
+The fraction of large-model thinking saved is $1 - \sum_i K_i / \sum_i T_i$. This is not
+the total saving, because $S$ must read the partial trace and then write its own
+continuation. Let $c^{\mathrm{in}}_M$ and $c^{\mathrm{out}}_M$ be the cost per token read
+and written by model $M$, let $G_k$ be the number of tokens $S$ writes after a handoff at
+$k \ge 1$, and let $B$ be the length of the large model's own answer. Then
+\begin{align}
+  C_{\text{large}} &= c^{\mathrm{in}}_L |q| + c^{\mathrm{out}}_L (T + B), \\
+  C_{\text{handoff}}(k) &= c^{\mathrm{in}}_L |q| + c^{\mathrm{out}}_L k
+     + c^{\mathrm{in}}_S (|q| + k) + c^{\mathrm{out}}_S G_k ,
+\end{align}
+so a handoff is cheaper exactly when
+\begin{equation}
+  c^{\mathrm{in}}_S (|q| + k) + c^{\mathrm{out}}_S G_k
+  \;<\; c^{\mathrm{out}}_L (T - k + B) .
+  \label{eq:breakeven}
+\end{equation}
+Rules that monitor surprise also pay $c^{\mathrm{in}}_S (|q| + T)$ on questions where no
+handoff happens, since $S$ still reads the whole trace.
+
+We use two sets of costs:
+\begin{center}
+\begin{tabular}{lcccc}
+  \toprule
+  & $c^{\mathrm{in}}_L$ & $c^{\mathrm{out}}_L$ & $c^{\mathrm{in}}_S$ & $c^{\mathrm{out}}_S$ \\
+  \midrule
+  API price (\$ per million tokens, Parasail, 2026-12-25) & 0.50 & 3.60 & 0.10 & 0.25 \\
+  Compute (billions of active parameters per token)       & 17   & 17   & 9    & 9    \\
+  \bottomrule
+\end{tabular}
+\end{center}
+On our data $G_k$ is typically larger than $T-k$. Condition~\eqref{eq:breakeven} still
+holds comfortably at API prices, where writing a token with $L$ costs about $14$ times as
+much as with $S$. Over all 198 questions it fails on average from about $50\%$ of the trace onwards under the
+compute measure, where the ratio is only about $1.9$.
+
+\section{Assumptions and limits}
+
+\begin{itemize}
+  \item $L$ answered each question once, so $a_i$ for a finished trace is a single sample.
+  \item Checkpoints are fractions of $T$, which is unknown while $L$ is writing. A live
+        system would use checkpoints at fixed token counts instead.
+  \item Low surprise is evidence that $S$ can follow the reasoning, not proof that it can
+        finish it. High surprise is also not evidence that $L$ will succeed. On the 168
+        questions first marked correct for $L$, both rules beat a fixed token cutoff. On all
+        198 the gain was not distinguishable from zero, because surprise is also high on
+        many questions that $L$ gets wrong, where letting $L$ finish gains nothing.
+  \item A handoff should also be compared with $L$ stopping at the same point and answering at
+        once. At $60\%$ of the trace $L$ then scores $86.4\%$ and the handoff $85.9\%$, so a late
+        handoff adds nothing. At $20\%$ they score $61.1\%$ and $81.1\%$.
+  \item Active parameters per token are only a rough proxy for compute. They ignore memory,
+        batching, and the difference in speed between reading and writing.
+\end{itemize}
+
+\end{document}
