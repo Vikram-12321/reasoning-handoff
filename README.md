@@ -1,6 +1,6 @@
 # Can a small AI model finish what a large one starts?
 
-**Vikram Bhojanala (primary author) and Claude (coauthor).** A UofT Machine Intelligence Club project, 2026.
+A UofT Machine Intelligence Club project, 2026.
 Write-up: [vikram-bhojanala.com/research/reasoning-handoff](https://vikram-bhojanala.com/research/reasoning-handoff/)
 
 Large reasoning models "think" for thousands of tokens before they answer, and every one of those tokens
