@@ -242,3 +242,8 @@ This project builds on several lines of research:
 - MATH-Perturb: [Huang et al., 2025](https://arxiv.org/abs/2502.06453), Apache License 2.0. The near-twin
   problems in `data/transfer/pairs.json` are its "simple" variants, reformatted. Its authors ask that they
   not be used as training data.
+
+## Licence
+
+The code is under the [MIT License](LICENSE). The MATH and MATH-Perturb problems in `data/transfer/` keep
+their own licences, listed above.
